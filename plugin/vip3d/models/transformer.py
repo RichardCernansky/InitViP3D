@@ -444,7 +444,7 @@ class TransFusionTransformerDecoder(BaseModule):
         # mmcv/DETR3D convention), so only the norm is applied here
         q2 = self.ca0(q, query_pos=query_pos, bev_feat=bev_feat,
                       reference_points=reference_points, **kwargs)
-        q = self.n0[1](q2)
+        q = self.n0[1](q2) # residual already in cross
         # FFN & add and norm
         q = self.n0[2](q + self.ff0(q.permute(1, 0, 2)).permute(1, 0, 2))
 

@@ -1773,14 +1773,18 @@ class ViP3D(MVXTwoStageDetector):
             sigma = (2 * r + 1) / 6.0
             # slice the shared grid to the actual radius for this box
             offset = max_r - r
+            # create the window for placing relative distances
             yg_n = yg[offset: offset + 2 * r + 1, offset: offset + 2 * r + 1]
             xg_n = xg[offset: offset + 2 * r + 1, offset: offset + 2 * r + 1]
+            # compute the gausian values depending on the distances with the sigma
             gaussian = torch.exp(-(xg_n ** 2 + yg_n ** 2) / (2 * sigma ** 2))
             gaussian[gaussian < 1e-6] = 0
 
+            # compute the placement offsets
             r0, c0 = row_i[n].item(), col_i[n].item()
             top    = max(0, r0 - r);  bottom = min(H, r0 + r + 1)
             left   = max(0, c0 - r);  right  = min(W, c0 + r + 1)
+
             g_top  = top  - (r0 - r); g_bottom = g_top + (bottom - top)
             g_left = left - (c0 - r); g_right  = g_left + (right - left)
 
