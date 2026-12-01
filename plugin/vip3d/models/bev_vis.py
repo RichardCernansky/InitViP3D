@@ -1,7 +1,7 @@
 """
 BEV feature and heatmap TensorBoard visualizer.
 Call visualize_bev() from _forward_single; it logs every VIS_INTERVAL steps (rank-0 only).
-Launch viewer:  tensorboard --logdir runs/bev_vis
+Launch viewer:  tensorboard --logdir runs
 """
 
 import torch.distributed as dist
@@ -227,7 +227,7 @@ def _get_writer():
         import PIL.Image
         if not hasattr(PIL.Image, 'ANTIALIAS'):
             PIL.Image.ANTIALIAS = PIL.Image.LANCZOS
-        _writer = SummaryWriter('runs/bev_vis')
+        _writer = SummaryWriter('runs')
     return _writer
 
 

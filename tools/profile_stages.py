@@ -27,6 +27,8 @@ from mmdet3d.models import build_model
 
 TIMES = defaultdict(float)
 CALLS = defaultdict(int)
+# per-frame input size of the voxelization, to relate its time to the point count
+VOX = defaultdict(float)
 
 
 def timed(name, fn):
@@ -38,6 +40,16 @@ def timed(name, fn):
         torch.cuda.synchronize()
         TIMES[name] += time.perf_counter() - t0
         CALLS[name] += 1
+        return out
+    return wrapper
+
+
+def counted_voxelize(fn):
+    """Record how many points go into voxelize() and how many pillars come out."""
+    def wrapper(points):
+        out = fn(points)
+        VOX['points'] += sum(p.shape[0] for p in points)
+        VOX['pillars'] += out[0].shape[0]
         return out
     return wrapper
 
@@ -57,6 +69,9 @@ def main():
     ap.add_argument('--num-warmup', type=int, default=20)
     ap.add_argument('--num-timed', type=int, default=50)
     ap.add_argument('--cfg-options', nargs='+', action=DictAction, default=None)
+    ap.add_argument('--fixed-input', action='store_true',
+                    help='replay the first val frame instead of walking the val set, '
+                         'as benchmark_latency_params.py --fixed-input does')
     args = ap.parse_args()
 
     cfg = Config.fromfile(args.config)
@@ -86,6 +101,16 @@ def main():
     m.forward_test = timed('forward_test (everything but the scatter)', m.forward_test)
     m._inference_single = timed('  _inference_single (frame pass)', m._inference_single)
     m.extract_feat = timed('    extract_feat (backbones)', m.extract_feat)
+    m.extract_img_feat = timed('      extract_img_feat (camera branch)', m.extract_img_feat)
+    m.extract_pts_feat = timed('      extract_pts_feat (LiDAR branch)', m.extract_pts_feat)
+    m.voxelize = counted_voxelize(timed('        voxelize', m.voxelize))
+    for attr, label in (('pts_voxel_encoder', 'pillar encoder'),
+                        ('pts_middle_encoder', 'scatter to BEV'),
+                        ('pts_backbone', '2D backbone'),
+                        ('pts_neck', 'neck')):
+        mod = getattr(m, attr, None)
+        if mod is not None:
+            mod.forward = timed(f'        {attr} ({label})', mod.forward)
     m.pts_bbox_head.forward = timed('    pts_bbox_head (decoder)', m.pts_bbox_head.forward)
     m.track_base.update = timed('    track_base.update (300-query loop)', m.track_base.update)
     m.velo_update = timed('    velo_update', m.velo_update)
@@ -107,6 +132,10 @@ def main():
         m._compute_heatmap = timed('  _compute_heatmap', m._compute_heatmap)
         m._fill_empty_slots = timed('  _fill_empty_slots (topk)', m._fill_empty_slots)
 
+    if args.fixed_input:
+        one = next(iter(loader))
+        loader = (one for _ in range(args.num_warmup + args.num_timed))
+
     total = 0.0
     n = 0
     for i, data in enumerate(loader):
@@ -117,7 +146,7 @@ def main():
         torch.cuda.synchronize()
         dt = time.perf_counter() - t0
         if i == args.num_warmup - 1:          # discard warmup accounting
-            TIMES.clear(); CALLS.clear()
+            TIMES.clear(); CALLS.clear(); VOX.clear()
         if i >= args.num_warmup:
             total += dt
             n += 1
@@ -142,6 +171,9 @@ def main():
           f'{100 * (tot_ms - acc) / tot_ms:>8.1f}%')
     print('\nIndented rows are nested inside the row above them and are '
           'already included in it, so they are excluded from the sum.')
+    if VOX:
+        print(f'voxelize input per frame: {VOX["points"] / n:,.0f} points '
+              f'-> {VOX["pillars"] / n:,.0f} non-empty pillars')
 
 
 if __name__ == '__main__':

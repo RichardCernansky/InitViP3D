@@ -440,11 +440,11 @@ class TransFusionTransformerDecoder(BaseModule):
         q2, _ = self.sa0(q + query_pos, q + query_pos, q)
         # add and norm
         q = self.n0[0](q + q2)
-        # LiDAR BEV cross-attention
+        # LiDAR BEV cross-attention; it returns query + update itself (the
+        # mmcv/DETR3D convention), so only the norm is applied here
         q2 = self.ca0(q, query_pos=query_pos, bev_feat=bev_feat,
                       reference_points=reference_points, **kwargs)
-        # add and norm
-        q = self.n0[1](q + q2)
+        q = self.n0[1](q2)
         # FFN & add and norm
         q = self.n0[2](q + self.ff0(q.permute(1, 0, 2)).permute(1, 0, 2))
 
@@ -475,12 +475,12 @@ class TransFusionTransformerDecoder(BaseModule):
         q2, _ = self.sa1(q + query_pos, q + query_pos, q)
         # add and norm
         q = self.n1[0](q + q2)
-        # SMCA cross-attention
+        # SMCA cross-attention; like ca0 it returns query + update itself,
+        # so only the norm is applied here
         ca1_out, no_cam_mask = self.ca1(q, value=value, query_pos=query_pos,
                                         reference_points=reference_points,
                                         ref_size=ref_size, **kwargs)
-        # add and norm
-        q = self.n1[1](q + ca1_out)
+        q = self.n1[1](ca1_out)
         # FFN & add and norm
         q = self.n1[2](q + self.ff1(q.permute(1, 0, 2)).permute(1, 0, 2))
 

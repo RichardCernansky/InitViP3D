@@ -163,7 +163,6 @@ model = dict(
                     type='LiDARBEVDeformCrossAtten',
                     embed_dims=256,
                     num_heads=8,
-                    num_points=4,
                     bev_in_channels=384,
                     dropout=0.1,
                     pc_range=point_cloud_range),

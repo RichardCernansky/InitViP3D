@@ -1,3 +1,13 @@
+interpretability figure?
+collapse of attention to the memorable spots of the objects, better to be more spread?
+scores calibration
+That's a pity here, because the one-thread voxelization loop leaves the GPU almost idle for about 82 ms per frame. The 15.7 ms camera branch could run entirely within that time if the code allowed it.
+Latency TODO: env/logs/profile_177636.out shows that the one-thread voxelization loop (voxelization_cuda.cu:156) takes 61–74% of each frame and the whole 5→10-sweep gap, that the S1 rows in the latency table are 15–20 ms below the profile while S2 matches (the camera adds ~24 ms, not 43), and that the replayed frame is a scene start with padded sweeps, so re-measure all four rows in one benchmark_latency_params.py job over real val frames before trusting the table or the paragraph.
+
+zmerat  100queries encoder isolated
+ma to byt take rozhadzane sice ukazem vela tabuliek ale v dizp je to clean
+train bs=16 voxelnext
+mozem ukradnut broader comparison z dizp?
 check the detection/tracking metric improvements of smca not only epa
 vyskusat viac lidar layers, img guided vs. augmentation?
 check the distance improvements of smca
@@ -12,6 +22,25 @@ multiple layers
 augmentation
 deduplication
 onnx model save
+
+mAP calculation pseudo:
+for d in [0.5, 1, 2, 4]:                      # fixed distance threshold
+    preds = all boxes of the class from all frames, sorted by score, high -> low
+
+    # Step 1: match once, using d
+    for p in preds:
+        g = nearest still-unmatched GT box in p's frame
+        if g exists and dist(p, g) < d:  p is TP, mark g as matched
+        else:                            p is FP
+
+    # Step 2: sweep the score threshold by walking down the same list
+    for k = 1 .. len(preds):                  # threshold = score of preds[k]
+        recall[k]    = (#TP among the first k) / N_GT
+        precision[k] = (#TP among the first k) / k
+
+    AP[d] = area under (recall, precision)
+
+AP = mean of AP[d] over the four d;   mAP = mean of AP over the 7 classes
 
 
 ?run pointpillars lidar only from pretrained

@@ -651,28 +651,39 @@ class Detr3DCrossAttenPetrFeature(BaseModule):
 # LiVip add: sparse deformable BEV cross-attention
 @ATTENTION.register_module()
 class LiDARBEVDeformCrossAtten(BaseModule):
-    """Deformable cross-attention between object queries and LiDAR BEV feature map.
+    """Single-point read of the LiDAR BEV feature map at each query's reference point.
 
-    Instead of attending over all H*W BEV cells (O(Q*H*W)), each query
-    predicts P offset points around its reference location and samples
-    only those P cells → O(Q*P).
+    Each query samples the BEV map bilinearly at its reference point; the
+    feature is projected to embed_dims and added to the query (the residual is
+    added here, the mmcv/DETR3D convention). There are no sampling offsets and
+    no attention weights; the multi-point version with learned offsets is
+    LiDARBEVOffsetCrossAtten.
+
+    The name is kept so existing configs build. Earlier versions also predicted
+    offsets and per-point weights, but put every point on the reference point:
+    the offsets were discarded and the weights, a softmax over identical
+    features, got no gradient. The read itself is unchanged, so checkpoints
+    trained with them load (their offset_pred / attn_weight_pred keys are
+    reported as unexpected and skipped).
 
     Args:
-        embed_dims:     query/key/value dimensionality
-        num_heads:      number of attention heads
-        num_points:     P, number of sampling points per query
-        bev_in_channels: input channels of the BEV feature map
-        dropout:        dropout probability
-        pc_range:       [x_min, y_min, z_min, x_max, y_max, z_max]
+        embed_dims:      query dimensionality
+        bev_in_channels: channels of the BEV feature map
+        dropout:         dropout on the read feature
+        pc_range:        [x_min, y_min, z_min, x_max, y_max, z_max]
+        num_heads, num_points: ignored; accepted so configs written for the
+                         earlier version still build
     """
 
-    def __init__(self, embed_dims=256, num_heads=8, num_points=4,
+    def __init__(self, embed_dims=256, num_heads=8, num_points=1,
                  bev_in_channels=384, dropout=0.1, pc_range=None, debug=False,
                  init_cfg=None):
         super(LiDARBEVDeformCrossAtten, self).__init__(init_cfg)
+        if num_points != 1:
+            import warnings
+            warnings.warn(f'LiDARBEVDeformCrossAtten reads one point per query; '
+                          f'num_points={num_points} is ignored')
         self.embed_dims = embed_dims
-        self.num_heads = num_heads
-        self.num_points = num_points
         self.pc_range = pc_range
         # Diagnostic prints, off unless the config turns them on. Owning the
         # flag here means this module works when built on its own; ViP3D
@@ -683,16 +694,9 @@ class LiDARBEVDeformCrossAtten(BaseModule):
         # project BEV channels to embed_dims
         self.bev_proj = nn.Linear(bev_in_channels, embed_dims) \
             if bev_in_channels != embed_dims else nn.Identity()
-        # predict (dx, dy) offsets in normalised BEV space for each of P points
-        self.offset_pred = nn.Linear(embed_dims, num_points * 2)
-        # predict scalar attention weight for each of P points
-        self.attn_weight_pred = nn.Linear(embed_dims, num_points)
         self.output_proj = nn.Linear(embed_dims, embed_dims)
 
     def init_weights(self):
-        # zero-init offsets so they start centred on the reference point
-        nn.init.zeros_(self.offset_pred.weight)
-        nn.init.zeros_(self.offset_pred.bias)
         nn.init.xavier_uniform_(self.output_proj.weight)
 
     def forward(self, query, key=None, value=None, residual=None,
@@ -702,85 +706,38 @@ class LiDARBEVDeformCrossAtten(BaseModule):
             query:            [num_q, B, embed_dims]
             bev_feat:         [B, bev_in_channels, H_bev, W_bev]
             reference_points: [B, num_q, 3]  normalised [0,1] (x,y,z in sigmoid space)
+            query_pos:        accepted for the decoder's interface; the read
+                              depends only on the reference point
         Returns:
-            [num_q, B, embed_dims]
+            [num_q, B, embed_dims]  query + projected BEV feature at the reference point
         """
-
         inp_residual = query
-        if query_pos is not None:
-            query = query + query_pos
+        num_q, B, _ = query.shape
 
-        num_q, B, D = query.shape
-        P = self.num_points
-
-        # ── project BEV feature map to embed_dims ──────────────────────────────
-        _, C_bev, H_bev, W_bev = bev_feat.shape
-        # [B, C_bev, H, W] → [B, H*W, embed_dims]
-        bev_flat = bev_feat.flatten(2).permute(0, 2, 1)          # [B, H*W, C_bev]
-        bev_flat = self.bev_proj(bev_flat)                        # [B, H*W, D=embed_dims]
-
-        # ── predict per-query sampling offsets and weights ─────────────────────
-        q_b = query.permute(1, 0, 2)  # [B, num_q, D]
-
-        # reference in BEV normalised coords [B, num_q, 2] (x=col, y=row in [0,1])
+        # reference point in normalised BEV coords (x -> column, y -> row), as
+        # grid_sample's [-1, 1] grid: [B, num_q, 1, 2]
         if reference_points is not None:
-            ref_xy = reference_points[..., :2]  # [B, num_q, 2]
+            ref_xy = reference_points[..., :2].clamp(0.0, 1.0)
         else:
-            ref_xy = torch.full((B, num_q, 2), 0.5,
-                                device=query.device, dtype=query.dtype)
+            ref_xy = query.new_full((B, num_q, 2), 0.5)
+        grid = (ref_xy * 2 - 1).unsqueeze(2)
 
-        offsets = self.offset_pred(q_b).view(B, num_q, P, 2)     # [B, num_q, P, 2]
-        offsets = offsets.tanh() * 0.5                            # clamp to ±0.5
-
-        # sampling locations in [-1, 1] for F.grid_sample
-        # livip add - discard + offsets no need for training the offsets
-        sample_xy = ref_xy.unsqueeze(2).expand(-1, -1, P, -1)  # [B, num_q, P, 2]
-        sample_xy = sample_xy.clamp(0.0, 1.0)
-        # grid_sample expects grid in [-1, 1]
-        sample_grid = sample_xy * 2 - 1                           # [B, num_q, P, 2]
-
-        # ── sample BEV features at predicted locations ─────────────────────────
-        # bev_feat: [B, C_bev, H, W]
-        # grid_sample wants [B, C, H_out, W_out] ← grid [B, H_out, W_out, 2]
-        # reshape: treat num_q as H_out, P as W_out
-        grid = sample_grid.view(B, num_q, P, 2)                   # [B, num_q, P, 2]
-        # project raw bev_feat (not the flattened one) to embed_dims via bev_proj weight
-        # We use bev_flat reshaped back for this: just sample from raw bev_feat then project
+        # bilinear read of the raw map, then project only the samples to embed_dims
         sampled = F.grid_sample(
-            bev_feat.float(),                                      # [B, C_bev, H, W]
-            grid.float(),                                          # [B, num_q, P, 2]
+            bev_feat.float(), grid.float(),
             mode='bilinear', align_corners=False, padding_mode='zeros'
-        )  # [B, C_bev, num_q, P]
-        sampled = sampled.permute(0, 2, 3, 1)                     # [B, num_q, P, C_bev]
-        sampled = self.bev_proj(sampled)                           # [B, num_q, P, D]
-
-        # attention weights 
-        attn_w = self.attn_weight_pred(q_b)                       # [B, num_q, P]
-        attn_w = attn_w.softmax(dim=-1).unsqueeze(-1)             # [B, num_q, P, 1]
-
-        # weighted sum over P sampled features
-        out = (attn_w * sampled).sum(dim=2)                       # [B, num_q, D]
-        out = self.output_proj(out)                               # [B, num_q, D]
+        )                                                         # [B, C_bev, num_q, 1]
+        sampled = sampled.squeeze(-1).permute(0, 2, 1)            # [B, num_q, C_bev]
+        out = self.output_proj(self.bev_proj(sampled))            # [B, num_q, D]
         out = out.permute(1, 0, 2)                                # [num_q, B, D]
 
         result = self.dropout(out) + inp_residual
 
-        # --DDEBUG---
-        # ── TensorBoard: BEV attention visualisation ─────────────────────────
-        from . import bev_vis as _bv
         if self.debug:   # model.debug in the config
-            _bv.visualize_lidar_bev_attn(
-                bev_feat, reference_points,
-                sample_xy,              # [B, N, P, 2] in [0,1]
-                attn_w.squeeze(-1))     # [B, N, P]
-        # ─────────────────────────────────────────────────────────────────────
-        from . import bev_vis as _bv
-        if self.debug:
-            delta = (result - inp_residual).norm(dim=-1).mean().item()
-            base  = inp_residual.norm(dim=-1).mean().item()
-            print(f"[LiDAR-BEV-Deform] residual_ratio={delta/(base+1e-8):.4f}  (>0.05=contributing)")
-            offsets_mag = offsets.detach().abs().mean().item()
-            print(f"[LiDAR-BEV-Deform] offset_mag={offsets_mag:.4f}  (0=no offset learning, >0=active)")
+            from . import bev_vis as _bv
+            _bv.visualize_lidar_bev_attn(bev_feat, reference_points)
+            ratio = out.norm(dim=-1).mean() / (inp_residual.norm(dim=-1).mean() + 1e-8)
+            print(f"[LiDAR-BEV-Deform] residual_ratio={ratio.item():.4f}  (>0.05=contributing)")
 
         return result
 
@@ -1239,6 +1196,7 @@ class SMCACrossAtten(BaseModule):
         Returns:
             [B, num_q, num_cams, H*W]
         """
+
         gy = torch.linspace(0, H - 1, H, device=device, dtype=dtype)
         gx = torch.linspace(0, W - 1, W, device=device, dtype=dtype)
         grid_y, grid_x = torch.meshgrid(gy, gx, indexing='ij')
@@ -1281,7 +1239,7 @@ class SMCACrossAtten(BaseModule):
         H0, W0 = img_feat.shape[-2], img_feat.shape[-1]
 
         # ── project reference points to camera planes
-        cx, cy, depth, valid, ref_3d = self._project_to_cameras(reference_points, img_metas)
+        cx, cy, depth, valid, _ = self._project_to_cameras(reference_points, img_metas)
         # cx, cy, valid: [B, num_q, num_cams]
 
         # ── build Gaussian spatial masks [B, num_q, num_cams, H0*W0]
@@ -1351,9 +1309,11 @@ class SMCACrossAtten(BaseModule):
         accum = accum / count.clamp(min=1.0)
         accum = self.output_proj(accum)  # [B, num_q, D]
 
-        # position encoding from 3D ref points
+        # position encoding from the normalised [0,1] reference points, as in
+        # DETR3D; the metric ref_3d would saturate inverse_sigmoid (it clamps
+        # to [0,1]) and leave only the octant of the point
         pos_feat = self.position_encoder(
-            inverse_sigmoid(ref_3d))  # [B, num_q, D]
+            inverse_sigmoid(reference_points))  # [B, num_q, D]
 
         # back to [num_q, B, D]
         out = accum.permute(1, 0, 2)

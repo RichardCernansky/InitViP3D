@@ -131,6 +131,55 @@ def count_matches(gt_boxes, pred_boxes, classes, dist_th):
     return counts
 
 
+def band_label(lo, hi):
+    if lo == 0:
+        return f'<{hi:g}m'
+    return f'>{lo:g}m' if hi == np.inf else f'{lo:g}-{hi:g}m'
+
+
+def ap_by_distance(gt_boxes, pred_boxes, cfg, edges):
+    """-> {band: {mAP, classes, per_class: {cls: AP}, n_gt: {cls: N}}}
+
+    The TransFusion breakdown (their Table 8): GT and predicted boxes are both
+    restricted to one band of BEV distance from the ego vehicle, then AP is the
+    devkit's own -- accumulate() + calc_ap() averaged over the four centre-distance
+    thresholds, nothing re-implemented. The boxes are the devkit's after its range
+    filter, so the last band ends at each class's eval range (50 m for vehicles,
+    40 m for pedestrians, motorcycles and bicycles).
+
+    mAP averages the classes the model predicts at all, not all 10 nuScenes
+    classes: a class it never outputs scores 0 in every band and only dilutes it.
+    """
+    from nuscenes.eval.common.data_classes import EvalBoxes
+    from nuscenes.eval.detection.algo import accumulate, calc_ap
+
+    def in_band(boxes, lo, hi):
+        out = EvalBoxes()
+        for tok in boxes.sample_tokens:
+            out.add_boxes(tok, [b for b in boxes[tok] if lo <= b.ego_dist < hi])
+        return out
+
+    predicted = {b.detection_name for b in pred_boxes.all}
+    classes = [c for c in cfg.class_names if c in predicted]
+    bounds = [0.0] + list(edges) + [np.inf]
+
+    out = {}
+    for lo, hi in zip(bounds[:-1], bounds[1:]):
+        gt, pred = in_band(gt_boxes, lo, hi), in_band(pred_boxes, lo, hi)
+        per_class, n_gt = {}, {}
+        for cls in classes:
+            n_gt[cls] = sum(1 for b in gt.all if b.detection_name == cls)
+            per_class[cls] = float(np.mean([
+                calc_ap(accumulate(gt, pred, cls, cfg.dist_fcn_callable, th),
+                        cfg.min_recall, cfg.min_precision)
+                for th in cfg.dist_ths]))
+        out[band_label(lo, hi)] = dict(
+            lo=lo, hi=None if hi == np.inf else hi, classes=classes,
+            mAP=float(np.mean(list(per_class.values()))) if per_class else 0.0,
+            per_class=per_class, n_gt=n_gt)
+    return out
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('eval_dirs', nargs='+',
@@ -145,6 +194,12 @@ def main():
     p.add_argument('--pr-dist', type=float, default=2.0,
                    help='centre-distance threshold for the precision/recall table; '
                         '2 m is what ViP3D prediction eval matches at')
+    p.add_argument('--eval-classes', nargs='*', default=None,
+                   help='evaluate and average over only these classes, e.g. the 7 the model is '
+                        'trained on; default: all 10 nuScenes detection classes')
+    p.add_argument('--dist-bins', nargs='*', type=float, default=None,
+                   help='band edges in metres for AP by BEV distance from ego, '
+                        'e.g. "15 30" -> <15m, 15-30m, >30m (TransFusion Table 8)')
     args = p.parse_args()
 
     dirs = [d for pat in args.eval_dirs for d in sorted(glob(pat))]
@@ -162,6 +217,17 @@ def main():
 
     nusc = NuScenes(version=args.version, dataroot=args.dataroot, verbose=False)
     cfg = config_factory('detection_cvpr_2019')
+    if args.eval_classes:
+        unknown = set(args.eval_classes) - set(cfg.class_names)
+        if unknown:
+            raise SystemExit(f'unknown --eval-classes: {sorted(unknown)}')
+        # DetectionConfig insists on all 10 classes in class_range (the range filter needs
+        # them), so restrict the list the devkit evaluates and averages over instead: mAP,
+        # NDS and the mean TP errors then cover only these classes. Per-class values are
+        # unchanged -- each class is matched on its own.
+        cfg.class_names = [c for c in cfg.class_names if c in args.eval_classes]
+        import nuscenes.eval.detection.render as nusc_render
+        nusc_render.DETECTION_NAMES = cfg.class_names  # summary_plot loops over the fixed 10
 
     summary = []
     for d in todo:
@@ -176,10 +242,14 @@ def main():
                            eval_set=args.eval_set, output_dir=out, verbose=False)
         m = ev.main(render_curves=not args.no_curves)
 
+        m['eval_classes'] = list(cfg.class_names)
         m['tp_fp_counts'] = dict(
             dist_th=args.pr_dist,
             per_class=count_matches(ev.gt_boxes, ev.pred_boxes,
                                     cfg.class_names, args.pr_dist))
+        if args.dist_bins:
+            m['ap_by_distance'] = ap_by_distance(ev.gt_boxes, ev.pred_boxes, cfg,
+                                                 sorted(args.dist_bins))
         with open(osp.join(out, 'metrics_summary.json'), 'w') as f:
             json.dump(m, f, indent=2)
         summary.append((d, m))
@@ -192,9 +262,9 @@ def main():
         print(f'  {d[-44:]:<46}{m["mean_ap"]:>8.4f}{m["nd_score"]:>8.4f}'
               f'{t["trans_err"]:>8.3f}{t["orient_err"]:>8.3f}')
 
-    # Overall mAP/NDS average over all 10 nuScenes classes, including the ones
-    # this model never predicts (they score 0 and drag the mean down). Break out
-    # the classes that actually carry the comparison.
+    # Without --eval-classes, overall mAP/NDS average over all 10 nuScenes classes,
+    # including the ones this model never predicts (they score 0 and drag the mean
+    # down). Break out the classes that actually carry the comparison.
     print(f'\n===== per class ({", ".join(args.classes)}) =====')
     print(f'  {"run":<40}{"class":<12}{"AP":>7}{"NDS*":>7}'
           f'{"ATE":>7}{"ASE":>7}{"AOE":>7}{"AVE":>7}{"AAE":>7}')
@@ -248,6 +318,24 @@ def main():
           '  FN = GT never matched.')
     print('  Counts are over every submitted box, i.e. the end of the PR curve.')
     print('  recall = TP / GT;  prec = TP / (TP + FP).')
+    if args.dist_bins:
+        print('\n===== AP by BEV distance from ego =====')
+        print('  "all" = no distance filter, averaged over the same classes as the bands.')
+        for d, m in summary:
+            bands = m['ap_by_distance']
+            classes = next(iter(bands.values()))['classes']
+            labels = list(bands)
+            print(f'\n  {d}\n    mAP over: {", ".join(classes)}')
+            print(f'    {"class":<14}{"all":>8}' + ''.join(f'{b:>10}' for b in labels)
+                  + '   GT per band')
+            mean_all = np.mean([m['mean_dist_aps'][c] for c in classes]) if classes else 0.0
+            print(f'    {"mAP":<14}{mean_all:>8.3f}'
+                  + ''.join(f'{bands[b]["mAP"]:>10.3f}' for b in labels))
+            for c in classes:
+                print(f'    {c:<14}{m["mean_dist_aps"][c]:>8.3f}'
+                      + ''.join(f'{bands[b]["per_class"][c]:>10.3f}' for b in labels)
+                      + '   ' + ' / '.join(str(bands[b]['n_gt'][c]) for b in labels))
+
     # print('  conf@end is the score of the lowest-confidence box submitted. When it')
     # print('  sits at the model\'s filter_score_thresh the curve was truncated, not')
     # print('  exhausted: the detector had more boxes and the gate dropped them, so')
