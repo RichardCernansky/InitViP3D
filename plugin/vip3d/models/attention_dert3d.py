@@ -782,6 +782,7 @@ class LiDARBEVOffsetCrossAtten(BaseModule):
                  bev_in_channels=128, offset_scale=1.5, offset_temperature=1.5,
                  center_logit_bias=0.25, offset_ablation=False,
                  rel_offset_in_cells=False, radial_offset_init=False,
+                 use_norm=True,
                  dropout=0.1, pc_range=None, debug=False, init_cfg=None):
         super(LiDARBEVOffsetCrossAtten, self).__init__(init_cfg)
         assert embed_dims % num_heads == 0, (embed_dims, num_heads)
@@ -800,7 +801,8 @@ class LiDARBEVOffsetCrossAtten(BaseModule):
         self.dropout = nn.Dropout(dropout)
 
         self.lidar_in_proj = nn.Conv2d(bev_in_channels, embed_dims, kernel_size=1, bias=False)
-        self.lidar_in_norm2d = nn.GroupNorm(32, embed_dims)
+        self.lidar_in_norm2d = (nn.GroupNorm(32, embed_dims) if use_norm
+                                else nn.Identity())
         if num_points > 1:
             self.lidar_offsets = nn.Linear(embed_dims, num_heads * (num_points - 1) * 2)
             self.lidar_attn_weights = nn.Sequential(
@@ -1277,7 +1279,7 @@ class SMCACrossAtten(BaseModule):
             # attention logits [B, H, num_q, H0*W0]
             attn = torch.matmul(q, k.transpose(-1, -2)) * self.scale
 
-            # add log-Gaussian as additive mask before softmax (same as TransFusion)
+            # add log-Gaussian as additive mask before softmax 
             g = gauss[:, :, cam_idx, :].unsqueeze(1)  # [B, 1, num_q, H0*W0]
             attn = attn + g.clamp(min=1e-6).log()      # log-additive: softmax(Q·Kᵀ + log G)
 

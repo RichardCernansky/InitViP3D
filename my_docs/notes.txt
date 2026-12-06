@@ -1,3 +1,13 @@
+rename the class names
+profiling 
+isolate vip3d and smca ablations
+number of refinement layers
+
+
+The queries have no positional encoding.
+The ground-truth heatmap Gaussians are much wider than CenterPoint's.
+
+musia tam byt uz vsetky technicke nalezitosti?
 interpretability figure?
 collapse of attention to the memorable spots of the objects, better to be more spread?
 scores calibration
