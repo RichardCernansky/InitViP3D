@@ -1,7 +1,7 @@
 _base_ = [
-    '../../_base_/nus-3d.py',
-    '../../_base_/default_runtime.py',
-    '../../_base_/heatmap_tasks.py',
+    '../../../_base_/nus-3d.py',
+    '../../../_base_/default_runtime.py',
+    '../../../_base_/heatmap_tasks.py',
 ]
 workflow = [('train', 1)]
 plugin = True

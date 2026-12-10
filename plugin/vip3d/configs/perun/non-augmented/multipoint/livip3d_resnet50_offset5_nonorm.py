@@ -1,7 +1,7 @@
 _base_ = [
-    '../../_base_/nus-3d.py',
-    '../../_base_/default_runtime.py',
-    '../../_base_/heatmap_tasks.py',
+    '../../../_base_/nus-3d.py',
+    '../../../_base_/default_runtime.py',
+    '../../../_base_/heatmap_tasks.py',
 ]
 workflow = [('train', 1)]
 plugin = True
@@ -163,7 +163,7 @@ model = dict(
                     type='LiDARBEVOffsetCrossAtten',
                     embed_dims=256,
                     num_heads=8,
-                    num_points=3,
+                    num_points=5,
                     use_norm=False,
                     bev_in_channels=384,
                     dropout=0.1,

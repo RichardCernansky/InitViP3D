@@ -27,7 +27,7 @@ Writes, for every selected frame (the same names for every model):
 
 Run on a compute node from the repo root, e.g.
     python tools/visualize_predictions.py \\
-        --results work_dirs/perun/non-augmented/s2_smca_noguide_b8/eval/epoch_5_max/results_nusc.json \\
+        --results work_dirs/perun/non-augmented/pointpillars/s2_smca_noguide_b8/eval/epoch_5_max/results_nusc.json \\
         --stride 100 --num_samples 60
 --scenes scene-0103 scene-0553 draws every keyframe of those scenes instead.
 """

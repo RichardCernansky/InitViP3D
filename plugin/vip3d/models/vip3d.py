@@ -155,15 +155,18 @@ class ViP3D(MVXTwoStageDetector):
                 ):
 
         # Thread pc_range down into the decoder's nested config, once, before
-        # super().__init__() builds pts_bbox_head from this dict.
+        # super().__init__() builds pts_bbox_head from this dict. Only the
+        # TransFusion decoder takes it; ViP3D's DETR3D decoder (used with
+        # heatmap-initialised queries) does not accept the argument.
         if use_lidar and pts_bbox_head is not None:
-            _pc_range = bbox_coder.get('pc_range') if bbox_coder else None
-            pts_bbox_head = dict(pts_bbox_head)
             transformer_cfg = dict(pts_bbox_head.get('transformer', {}))
             decoder_cfg = dict(transformer_cfg.get('decoder', {}))
-            decoder_cfg['pc_range'] = _pc_range
-            transformer_cfg['decoder'] = decoder_cfg
-            pts_bbox_head['transformer'] = transformer_cfg
+            if decoder_cfg.get('type') == 'TransFusionTransformerDecoder':
+                _pc_range = bbox_coder.get('pc_range') if bbox_coder else None
+                decoder_cfg['pc_range'] = _pc_range
+                transformer_cfg['decoder'] = decoder_cfg
+                pts_bbox_head = dict(pts_bbox_head)
+                pts_bbox_head['transformer'] = transformer_cfg
 
         super(ViP3D,
               self).__init__(pts_voxel_layer, pts_voxel_encoder,

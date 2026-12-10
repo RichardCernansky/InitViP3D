@@ -1,7 +1,20 @@
+how to cut vip3d layers?
 rename the class names
-profiling 
+profiling - run lidar pp and voxelnext, smca trainings and smca profile non-deterministic
 isolate vip3d and smca ablations
 number of refinement layers
+
+
+latency measure multiple offsets pp
+latency measure voxelnext on new
+annotation
+
+finish implementation - write up - done
+experiment 03 number of sampling points - write up - done
+finish experiments - write up
+finish - background - add images
+finish - design - add UML diagram, track state diagram
+summary 
 
 
 The queries have no positional encoding.

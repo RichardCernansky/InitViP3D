@@ -371,5 +371,5 @@ find_unused_parameters = True
 # Stage 1 (LiDAR-only, 20 epochs). Carries the frozen DETR3D image backbone
 # and neck too, so nothing else needs loading. img_bev_proj, img_hm_head and
 # the SMCA layer are new here and start from their init.
-load_from = 'work_dirs/perun/non-augmented/s1_lidar_only_b8/epoch_20.pth'
+load_from = 'work_dirs/perun/non-augmented/pointpillars/s1_lidar_only_b8/epoch_20.pth'
 # fp16 = dict(loss_scale='dynamic')

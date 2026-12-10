@@ -378,5 +378,5 @@ find_unused_parameters = True
 # Best stage 1 epoch (EPA 0.403 with dedup). Carries the frozen DETR3D image
 # backbone and neck too, so nothing else needs loading. The SMCA layer is new
 # here and starts from its init.
-load_from = 'work_dirs/perun/non-augmented/s1_voxelnext_from_s0_b8/epoch_8.pth'
+load_from = 'work_dirs/perun/non-augmented/voxelnext/s1_voxelnext_from_s0_b8/epoch_8.pth'
 # fp16 = dict(loss_scale='dynamic')
