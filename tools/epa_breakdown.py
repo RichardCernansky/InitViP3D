@@ -1,28 +1,8 @@
-"""EPA broken down by BEV distance from the ego vehicle and by class.
+"""EPA split by distance from the ego vehicle and by class; writes epa_breakdown.json
+into each eval dir. Unlike prediction_eval.py, unmatched tracks are also counted in
+frames without ground truth.
 
-The prediction counterpart of detection_eval.py --dist-bins: matching and scoring are
-tools/prediction_eval.py's own (Hungarian on centre distance, 2 m; a hit is a matched
-agent whose best endpoint is within 2 m; 0.5 penalty per unmatched output track),
-applied to subsets of the ground-truth agents and output tracks:
-
-  * distance band: an agent or track belongs to a band by its own BEV distance from
-    the ego vehicle in the current frame (as in the detection breakdown, so a pair
-    straddling a band edge cannot match there);
-  * class: ground truth and output tracks are both restricted to the class, as
-    prediction_eval.py --per_class does. The "all" row matches across classes, like
-    the standard EPA, so the per-class values do not average to it.
-
-One deliberate difference from prediction_eval.py: it skips a frame entirely when the
-frame has no ground-truth agent, so the output tracks in that frame are never counted
-as unmatched. Over all classes and distances that almost never happens; for one class
-in one band it happens all the time, and would hide most of that subset's false
-positives. Here unmatched tracks are counted in every frame. The skipping variant of
-the all-class, all-distance cell is printed next to the eval dir's
-prediction_metrics.json as a check that the matching is reproduced exactly.
-
-    python tools/epa_breakdown.py work_dirs/.../eval/epoch_14_max work_dirs/.../eval/epoch_5_max --dist-bins 15 30
-
-Writes epa_breakdown.json into every eval dir and prints one table per dir.
+    python tools/epa_breakdown.py work_dirs/.../eval/epoch_14 --dist-bins 15 30
 """
 import argparse
 import json

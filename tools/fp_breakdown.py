@@ -1,30 +1,8 @@
-"""Break detection false positives down by cause.
+"""Detection false positives split by cause: duplicate, wrong class, filtered-out GT,
+near miss, trail behind a moving object, ghost. Reads det/results_det.json from
+detection_eval.py.
 
-Predictions are matched to GT exactly as the nuScenes devkit does it (per
-class, in descending score order, greedily to the nearest unmatched GT box,
-BEV centre distance < --dist), after the devkit's own range / zero-point /
-bike-rack filtering. Every unmatched prediction of --classes then goes into the
-first bucket that fits:
-
-  duplicate        a same-class GT within --dist exists, but a higher-scoring
-                   box already took it
-  wrong_class      a GT of another class within --dist
-  gt_no_points     a GT within --dist that the devkit dropped for having no
-                   LiDAR/radar points in the key frame
-  gt_out_of_range  a GT within --dist that the devkit dropped as beyond its
-                   class range (box near the range edge)
-  gt_bike_rack     a GT within --dist dropped as being in a bike rack
-  near_miss        a same-class GT within 2 x --dist: a real object, badly placed
-  trail            behind a moving GT (> 1 m/s): along its reversed velocity,
-                   up to --trail-len back and 1.5 m to the side -- where the
-                   points of older sweeps of that object lie
-  ghost            none of the above
-
-Reads det/results_det.json, which tools/detection_eval.py writes, and saves
-det/fp_breakdown.json next to it. GT is loaded once for all runs.
-
-    python tools/fp_breakdown.py work_dirs/.../eval/epoch_4_max work_dirs/.../eval/epoch_12
-    python tools/fp_breakdown.py "work_dirs/.../eval/*/"
+    python tools/fp_breakdown.py work_dirs/.../eval/epoch_13 [more eval dirs]
 """
 import argparse
 import copy

@@ -736,6 +736,12 @@ class LiDARBEVDeformCrossAtten(BaseModule):
         if self.debug:   # model.debug in the config
             from . import bev_vis as _bv
             _bv.visualize_lidar_bev_attn(bev_feat, reference_points)
+            if (_bv._step % _bv.VIS_INTERVAL == 0 and _bv._top_q_idx is not None
+                    and reference_points is not None):
+                # the single read: one head, one point, on the reference point
+                idx = _bv._top_q_idx.to(ref_xy.device)
+                _bv.store_lidar_samples(ref_xy[0, idx].view(-1, 1, 1, 2),
+                                        reference_points[0, idx, 2], self.pc_range)
             ratio = out.norm(dim=-1).mean() / (inp_residual.norm(dim=-1).mean() + 1e-8)
             print(f"[LiDAR-BEV-Deform] residual_ratio={ratio.item():.4f}  (>0.05=contributing)")
 
@@ -1004,6 +1010,12 @@ class LiDARBEVOffsetCrossAtten(BaseModule):
         if self.debug:
             from . import bev_vis as _bv
             _bv.visualize_lidar_bev_attn(bev_feat, reference_points)
+            if _bv._step % _bv.VIS_INTERVAL == 0 and _bv._top_q_idx is not None:
+                # top-K queries' sampling points for bev/sampling_points,
+                # grid_sample's [-1, 1] back to [0, 1] BEV
+                idx = _bv._top_q_idx.to(full_grid.device)
+                _bv.store_lidar_samples((full_grid[0, idx] + 1) / 2,
+                                        reference_points[0, idx, 2], self.pc_range)
             ratio = out.norm(dim=-1).mean() / (inp_residual.norm(dim=-1).mean() + 1e-8)
             print(f"[LiDAR-BEV-Offset] residual_ratio={ratio.item():.4f}  (>0.05=contributing)")
             if P > 1:

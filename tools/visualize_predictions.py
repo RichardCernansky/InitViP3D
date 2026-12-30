@@ -1,35 +1,8 @@
-"""
-Bird's-eye-view figures of a results file against the ground truth, for the
-qualitative evaluation. Only the 7 trained classes are drawn (car, truck, bus,
-trailer, motorcycle, bicycle, pedestrian).
+"""Bird's-eye-view figures of a results file against the ground truth, for the
+qualitative evaluation. Colour = class; filled boxes are ground truth, outlined boxes
+and trajectories are the predictions.
 
-Encoding. Colour = class, for the ground truth and the predictions alike; the
-style tells them apart:
-    ground truth  translucent filled box; dashed line to where the object really
-                  is over the next 6 s, ending in an x
-    prediction    outlined box; solid predicted trajectory -- the most likely of
-                  the 6 modes bold and ending in a dot, the other 5 faint
-So an outline on a fill of the same colour is a correct detection, on a fill of
-another colour a wrong class; a fill without an outline is a missed object, an
-outline without a fill a false positive. Ground-truth objects without a single
-LiDAR or radar point are left out, as in the nuScenes detection evaluation.
-The view is centred on the ego vehicle
-(dark grey), heading up; the dotted rings mark 15 m and 30 m, the distance bins
-of the detection analysis, and the bar is 10 m. Underneath, the road layout from
-the nuScenes map expansion (road and car parks, walkways, pedestrian crossings,
-lane and road dividers in white); --no_map leaves it out.
-
-Writes, for every selected frame (the same names for every model):
-    <out>/scenes/<scene>-f<frame>_gt.png|pdf     ground truth only
-    <out>/scenes/<scene>-f<frame>_full.png|pdf   ground truth and the model's tracks
-    <out>/legend.png|pdf                  one legend for all images
-    <out>/index.txt                       frame, scene, frame number, scene description, sample token
-
-Run on a compute node from the repo root, e.g.
-    python tools/visualize_predictions.py \\
-        --results work_dirs/perun/non-augmented/pointpillars/s2_smca_noguide_b8/eval/epoch_5_max/results_nusc.json \\
-        --stride 100 --num_samples 60
---scenes scene-0103 scene-0553 draws every keyframe of those scenes instead.
+    python tools/visualize_predictions.py --results .../results_nusc.json --stride 100 --num_samples 60
 """
 import argparse
 import json

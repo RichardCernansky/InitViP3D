@@ -1,20 +1,7 @@
-"""Plot the total training loss from one or more mmdet runs.
+"""Plot training loss curves from mmdet .log.json files, or from the newest log in a
+work dir.
 
-    python tools/plot_loss.py work_dirs/.../20261005_194522.log.json [more...]
-    python tools/plot_loss.py work_dirs/perun/non-augmented/*/            # dir = newest log in it
-
-Reads the .log.json mmdet writes next to the .log (one JSON object per logged
-iteration), so there is no regex over the text log. Point it at the .log and it
-uses the .log.json beside it; point it at a work dir and it picks the newest.
-
-By default each run gets its own png, written into that run's work dir as
-loss_<key>.png. Pass --out to get a single combined figure instead, which is
-what you want when comparing runs.
-
-    --key loss          which loss term to plot (default: the total, "loss")
-    --smooth 20         moving average over N logged points (0 = off)
-    --out cmp.png       one combined figure at this path, all runs overlaid
-    --list-keys         print the available loss terms and exit
+    python tools/plot_loss.py work_dirs/.../run1 work_dirs/.../run2 --out cmp.png
 """
 import argparse
 import json

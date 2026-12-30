@@ -699,9 +699,12 @@ class ViP3D(MVXTwoStageDetector):
 
         # SMCA attention visualisation (runs after pts_bbox_head so attn is collected)
         if vis and self.use_lidar and pts_feats is not None:
-            from .bev_vis import visualize_train_smca as _vis_smca, visualize_smca_gauss as _vis_gauss
+            from .bev_vis import (visualize_train_smca as _vis_smca,
+                                  visualize_smca_gauss as _vis_gauss,
+                                  visualize_sampling_points as _vis_pts)
             _vis_smca(heatmap, img)
             _vis_gauss(img)
+            _vis_pts(heatmap, img, img_metas)
 
         out = {'pred_logits': output_classes[-1],
                'pred_boxes': output_coords[-1],

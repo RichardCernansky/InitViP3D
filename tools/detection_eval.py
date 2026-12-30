@@ -1,27 +1,7 @@
-"""Run the nuScenes DETECTION benchmark on a tracking results file.
+"""nuScenes detection benchmark (mAP, NDS, TP errors, PR curves) on an existing
+results_nusc.json, without re-running inference. Results go to <eval_dir>/det/.
 
-tools/test.py only runs the tracking benchmark (AMOTA/MOTA), which scores
-frames as a sequence and charges ID switches and fragmentation. The detection
-benchmark scores every frame independently -- no track identity, no history --
-and gives what tracking eval does not:
-
-  * mAP averaged over four centre-distance thresholds (0.5/1/2/4 m), not just 2 m
-  * the TP error breakdown: mATE, mASE, mAOE, mAVE, mAAE
-  * NDS
-  * precision-recall curves, rendered by the devkit itself
-
-The only difference between the two result formats is field names, so this
-reuses any results_nusc.json already on disk -- no re-inference.
-
-    python tools/detection_eval.py work_dirs/.../eval/epoch_4_max
-    python tools/detection_eval.py work_dirs/.../eval/*/          # several at once
-
-Everything lands in a det/ subdirectory of each input: the converted
-results_det.json, the metrics, and the rendered curves. Prints a one-line
-summary per run.
-
-metrics_summary.json also gets a 'tp_fp_counts' entry: exact GT/TP/FP/FN
-counts per class at --pr-dist, which the devkit computes but does not save.
+    python tools/detection_eval.py work_dirs/.../eval/epoch_13 [more eval dirs]
 """
 import argparse
 import json

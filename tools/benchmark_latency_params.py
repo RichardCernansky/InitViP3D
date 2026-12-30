@@ -1,10 +1,6 @@
-"""Benchmark params (M) and per-frame latency (ms) for the best-epoch
-checkpoints of each LiViP3D/ViP3D training run.
+"""Parameter count and per-frame latency of the models in MODELS, or of one --checkpoint.
 
-Usage:
-    PYTHONPATH=. python tools/benchmark_latency_params.py
-    PYTHONPATH=. python tools/benchmark_latency_params.py --only "S1 (LiDAR only)" "S2 (+img-guided)"
-    PYTHONPATH=. python tools/benchmark_latency_params.py --num-warmup 10 --num-timed 50
+    PYTHONPATH=. python tools/benchmark_latency_params.py --fixed-input
 """
 import argparse
 import gc

@@ -1,43 +1,7 @@
-"""Standalone geometry verifier for TrackConsistentObjectSample's temporal
-replay (LIFT-style GT-paste: a pasted object replays its own real recorded
-multi-frame trajectory instead of a frozen or fabricated one).
+"""Geometry checks for the temporal GT-paste augmentation (TrackConsistentObjectSample).
+Run before training a config that uses it; exits non-zero on a failure.
 
-Run before training any config that uses TrackConsistentObjectSample with a
-TemporalDataBaseSampler:
     python tools/verify_paste_reprojection.py
-
-Checks, in order:
-  A0. Re-anchoring lands frame 0 exactly on the collision-tested target
-      placement (position AND yaw), regardless of where the object was
-      actually recorded in its source scene.
-  A1. Real motion is preserved after re-anchoring: an object moving at a
-      known rate along its own heading in the database keeps moving at
-      that same rate and along its (re-anchored) heading after being
-      pasted -- checked with the training clip's ego held static, so local
-      coordinates equal global ones and displacement is easy to verify
-      directly, both in magnitude and direction.
-  A2. Ego turns 90 degrees between training frames (rotation only, R != I,
-      R != R.T -- catches a transposed-R bug in the final reprojection
-      step, the same class of bug a straight-line-only test would miss;
-      see tools/create_temporal_gt_database.py's docstring and the
-      A2/A4 checks this replaces for the earlier world-static design).
-  A3. Negative check: the A2 result does NOT match what a transposed-R
-      bug would produce.
-  A4. Graceful degradation: once the training clip's time offset runs
-      past the object's last recorded frame, its position holds at that
-      last frame instead of extrapolating.
-  A5. Full __call__ path (draw -> cache -> replay across training frames,
-      including a rotation) preserves instance ids and matches the
-      low-level _reproject_to_frame result exactly.
-  A6. Empty db_sampler.sample_all() result is handled without crashing.
-  A7. Occlusion filter, via the real _apply_paste path. The filter is
-      ONE-DIRECTIONAL (LIFT Sec 3.3 "filter out the occluded point" of the
-      pasted pattern): a pasted point behind real geometry on the same ray
-      is dropped, real points are NEVER removed whatever the geometry, and
-      an object stripped below min_paste_points loses its box and label
-      too rather than being supervised with no evidence.
-
-Exits non-zero on any failure.
 """
 import os
 import sys

@@ -1,44 +1,7 @@
-"""Build a LIFT-style temporal GT-paste database.
+"""Build a temporal GT-paste database (LIFT-style): every object's own box and points
+over up to --t-max consecutive keyframes, instead of a single snapshot.
 
-The existing GT database (nuscenes_dbinfos_10sweeps_withvelo.pkl, built by
-mmdetection3d/tools/data_converter/create_gt_database.py) stores exactly one
-box + one recentered point-cloud snapshot per object -- a pasted object can
-only ever be replayed as a single frozen or rigidly-extrapolated shape.
-
-This script groups objects by their real identity (`instance_inds`, already
-present and scene-stable in nuscenes_tracking_infos_train.pkl -- see
-tools/data_converter/nusc_tracking.py:277,291) and stores each instance's own
-box+points across up to `--t-max` CONSECUTIVE real keyframes, so a pasted
-object can replay its genuine recorded appearance and motion (LIFT paper,
-"LIFT: Learning 4D LiDAR Image Fusion Transformer", CVPR 2022, Sec 3.3)
-instead of a single snapshot.
-
-Two-pass design:
-  Pass 1: walk every keyframe once (same point-loading cost as the existing
-          single-frame create_gt_database.py -- LoadPointsFromFile +
-          LoadPointsFromMultiSweeps(sweeps_num=10), matching this repo's own
-          train_pipeline exactly), crop+recenter every object's points via
-          box_np_ops.points_in_rbbox (same as create_gt_database.py:255,295),
-          convert box+points to a GLOBAL anchor using THAT frame's own ego
-          pose (reusing pipeline.py's _heading_local_to_global -- the same
-          formula already verified for the ego-motion reprojection fix),
-          write points to disk, and keep per-frame per-object metadata in
-          memory.
-  Pass 2: for each (instance, frame) pair, walk forward up to `--t-max`
-          frames within the same scene collecting that instance's available
-          future history (LIFT's {O_{t'-Δt}} candidate sequence, Sec 3.3),
-          and emit one db_info per starting frame (mirroring
-          create_gt_database.py's "one entry per object per keyframe"
-          density -- the same real object contributes multiple, overlapping
-          windows across its lifetime, same as it already contributes
-          multiple independent single-frame entries today).
-
-Usage:
-    # quick sanity check on a small subset before committing to a full build
-    python tools/create_temporal_gt_database.py --limit 500
-
-    # full build (nuScenes trainval, ~28k keyframes; expect a large output --
-    # see the printed size estimate before letting this run to completion)
+    python tools/create_temporal_gt_database.py --limit 500   # quick check
     python tools/create_temporal_gt_database.py
 """
 import argparse

@@ -1,30 +1,7 @@
-"""EPA as a function of the output score threshold, without re-running inference.
+"""EPA at several output score thresholds, from an existing results_nusc.json by
+dropping the low-score boxes (no re-inference; trajectories are approximate).
 
-The model writes every active track scoring above model.bbox_coder.score_threshold
-(DETRTrack3DCoder default 0.2, unset in the configs) to results_nusc.json, and EPA
-charges 0.5 for every box that matches no agent. That threshold only filters
-finished boxes -- the tracker state does not depend on it -- so dropping the boxes
-of an existing results file with tracking_score <= t gives the boxes a GPU run with
-score_threshold=t would write.
-
-One approximation: at inference the predictor builds a track's past from the frames
-in which the track was output, so frames hidden by a higher threshold would leave
-gaps in its history. Here every box keeps the trajectory predicted from the full
-history: detection and matching are exact, trajectories a close approximation.
-Confirm the value you pick with one normal eval:
-    EXTRA="model.dedup_radius=0.5 model.bbox_coder.score_threshold=X"
-
-Scoring reuses tools/prediction_eval.py unchanged, with the settings
-env/eval_epochs.sbatch runs it with (all 7 classes, no camera-visibility filter), so
-the 0.2 column reproduces each directory's prediction_metrics.json (printed next to
-it as a check).
-
-    python tools/epa_threshold_sweep.py 'work_dirs/.../eval/epoch_*_dedup/'
-    python tools/epa_threshold_sweep.py DIR1 DIR2 --thresholds 0.2 0.3 0.4 --workers 4
-
-Writes epa_threshold_sweep.json into every eval dir and prints one table, plus the
-single threshold with the best mean EPA over all dirs -- pick one value for all runs
-rather than the best per run, which would be tuning on the validation set.
+    python tools/epa_threshold_sweep.py DIR1 DIR2 --thresholds 0.2 0.3 0.4
 """
 import argparse
 import contextlib

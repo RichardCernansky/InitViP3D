@@ -21,6 +21,10 @@ _top_q_idx     = None   # 1-D int64 tensor: indices into query tensor for top-K 
 _smca_attn     = None   # list[num_cams] of numpy (K, H0*W0) — per-camera attention for top-K
 _smca_gauss    = None   # list[num_cams] of numpy (K, H0*W0) — raw Gaussian mask for top-K
 _smca_feat_hw  = None   # (H0, W0) feature map size used by SMCA
+_lidar_samples = None   # numpy (K, heads, P, 2): top-K queries' LiDAR BEV sampling points, [0,1]
+_lidar_ref_z   = None   # numpy (K,): their height, normalised [0,1]
+_lidar_pc_range = None  # [x_min, y_min, z_min, x_max, y_max, z_max] to make the points metric
+_lidar_step    = None   # _step the samples were stored at, so a stale set is never drawn
 
 
 def set_gt_bev(xy_norm):
@@ -73,6 +77,153 @@ def store_smca_gauss(gauss_per_cam, H0, W0):
     global _smca_gauss, _smca_feat_hw
     _smca_gauss   = [g.detach().cpu().numpy() for g in gauss_per_cam]
     _smca_feat_hw = (H0, W0)
+
+
+def store_lidar_samples(samples_xy, ref_z, pc_range):
+    """Called from the LiDAR BEV cross-attention for the top-K queries.
+    samples_xy : Tensor [K, heads, P, 2]  sampling locations, normalised [0,1] BEV;
+                 point 0 of every head is the reference point
+    ref_z      : Tensor [K]               query height, normalised [0,1]
+    pc_range   : [x_min, y_min, z_min, x_max, y_max, z_max]
+    """
+    global _lidar_samples, _lidar_ref_z, _lidar_pc_range, _lidar_step
+    _lidar_samples  = samples_xy.detach().float().cpu().numpy()
+    _lidar_ref_z    = ref_z.detach().float().cpu().numpy()
+    _lidar_pc_range = list(pc_range)
+    _lidar_step     = _step
+
+
+def visualize_sampling_points(heatmap, img, img_metas, zoom_cells=6, n_zoom=4):
+    """Two TensorBoard panels showing where the top-K queries read the LiDAR
+    BEV map. Solid cyan = the reference point, hollow rings = the learned
+    offset points, one colour per head.
+
+    bev/sampling_points_bev : BEV heatmap (max class) with the points, then
+        close-ups of +-zoom_cells cells around the first n_zoom queries (only
+        with offsets: they span a cell or two and sit under the query dot on
+        the full map)
+    bev/sampling_points_cam : the camera images with the same points projected
+        at the query's height (the BEV points have none of their own)
+
+    heatmap   : Tensor [B, K_cls, H, W]  pre-sigmoid logits
+    img       : Tensor [num_cam, 3, H_img, W_img]  mean-subtracted BGR, or None
+    img_metas : the frame's img_metas (lidar2img), or None
+    """
+    if dist.is_initialized() and dist.get_rank() != 0:
+        return
+    if _step % VIS_INTERVAL != 0:
+        return
+    if _lidar_samples is None or _lidar_step != _step:
+        return
+
+    import numpy as np
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    writer = _get_writer()
+    step   = _step
+    xy = _lidar_samples                                   # [K, Hh, P, 2] in [0,1]
+    K, Hh, P, _ = xy.shape
+    colors = plt.cm.tab10(np.arange(Hh) % 10)
+
+    def _centre(ax, x, y, s):
+        ax.scatter(x, y, s=s, c='cyan', edgecolors='black', linewidths=0.5,
+                   zorder=5, label='reference point')
+
+    def _offsets(ax, x_of_h, y_of_h, s):
+        for h in range(Hh):
+            ax.scatter(x_of_h(h), y_of_h(h), s=s, facecolors='none',
+                       edgecolors=[colors[h]], linewidths=1.2, zorder=4,
+                       label=f'head {h} offsets')
+
+    def _legend(ax):
+        # white text on a dark box: the heatmap background is dark blue
+        ax.legend(loc='upper right', fontsize=8, labelcolor='white',
+                  facecolor='black', framealpha=0.6, edgecolor='white')
+
+    hm = heatmap[0].detach().float().sigmoid().cpu().numpy()  # [K_cls, H, W]
+    bg = hm.max(axis=0)
+    bg = bg / (bg.max() + 1e-6)
+    H_bev, W_bev = bg.shape
+
+    # ── Image 1: heatmap + close-ups ─────────────────────────────────────────
+    nz = min(n_zoom, K) if P > 1 else 0
+    fig, axes = plt.subplots(1, nz + 1, figsize=(6 * (nz + 1), 6), squeeze=False)
+    axes = axes[0]
+
+    ax = axes[0]
+    ax.imshow(bg, cmap='jet', origin='lower', extent=[0, 1, 0, 1],
+              aspect='auto', vmin=0, vmax=1)
+    if P > 1:
+        _offsets(ax, lambda h: xy[:, h, 1:, 0].ravel(), lambda h: xy[:, h, 1:, 1].ravel(), 10)
+    _centre(ax, xy[:, 0, 0, 0], xy[:, 0, 0, 1], 30)
+    ax.set_xlim(0, 1); ax.set_ylim(0, 1)
+    ax.set_title(f'Heatmap + top-{K} queries  step={step}')
+    ax.set_xlabel('x (norm BEV)'); ax.set_ylabel('y (norm BEV)')
+
+    half_x, half_y = zoom_cells / W_bev, zoom_cells / H_bev
+    for j in range(nz):
+        ax = axes[j + 1]
+        cx, cy = xy[j, 0, 0]
+        ax.imshow(bg, cmap='jet', origin='lower', extent=[0, 1, 0, 1],
+                  aspect='auto', vmin=0, vmax=1, interpolation='nearest')
+        _offsets(ax, lambda h: xy[j, h, 1:, 0], lambda h: xy[j, h, 1:, 1], 90)
+        _centre(ax, [cx], [cy], 150)
+        ax.set_xlim(cx - half_x, cx + half_x); ax.set_ylim(cy - half_y, cy + half_y)
+        ax.set_title(f'Query {j}  (+-{zoom_cells} BEV cells)')
+        ax.set_xticks([]); ax.set_yticks([])
+        if j == 0:
+            _legend(ax)
+
+    fig.tight_layout()
+    writer.add_figure('bev/sampling_points_bev', fig, global_step=step)
+    plt.close(fig)
+
+    # ── Image 2: cameras with the projected points ───────────────────────────
+    img_np, l2i = None, None
+    if img is not None and img_metas:
+        try:
+            l2i = np.asarray(img_metas[0]['lidar2img'], dtype=np.float64)  # [N, 4, 4]
+            img_np = img.detach().cpu().float().numpy()                     # [N, 3, H, W]
+        except (KeyError, TypeError, IndexError):
+            img_np, l2i = None, None
+    num_cams_vis = 0 if img_np is None else min(img_np.shape[0], len(l2i), 3)
+
+    if num_cams_vis:
+        pc = _lidar_pc_range
+        x = xy[..., 0] * (pc[3] - pc[0]) + pc[0]                          # [K, Hh, P]
+        y = xy[..., 1] * (pc[4] - pc[1]) + pc[1]
+        z = np.broadcast_to((_lidar_ref_z * (pc[5] - pc[2]) + pc[2])[:, None, None], x.shape)
+        pts = np.stack([x, y, z, np.ones_like(x)], axis=-1)               # [K, Hh, P, 4]
+        mean = np.array([103.530, 116.280, 123.675], dtype=np.float32).reshape(3, 1, 1)
+
+        fig, axes = plt.subplots(1, num_cams_vis, figsize=(6 * num_cams_vis, 6), squeeze=False)
+        axes = axes[0]
+        for cam_i in range(num_cams_vis):
+            ax = axes[cam_i]
+            cam_rgb = (img_np[cam_i] + mean).clip(0, 255).astype(np.uint8)[::-1].transpose(1, 2, 0)
+            H_img, W_img = cam_rgb.shape[:2]
+            cam = pts @ l2i[cam_i].T                                      # [K, Hh, P, 4]
+            depth = cam[..., 2]
+            u = cam[..., 0] / np.maximum(depth, 1e-5)
+            v = cam[..., 1] / np.maximum(depth, 1e-5)
+            ok = (depth > 1e-5) & (u >= 0) & (u < W_img) & (v >= 0) & (v < H_img)
+            ax.imshow(cam_rgb)
+            if P > 1:
+                _offsets(ax, lambda h: u[:, h, 1:][ok[:, h, 1:]],
+                         lambda h: v[:, h, 1:][ok[:, h, 1:]], 25)
+            m = ok[:, 0, 0]
+            _centre(ax, u[:, 0, 0][m], v[:, 0, 0][m], 40)
+            ax.set_xlim(0, W_img); ax.set_ylim(H_img, 0)
+            ax.set_title(f'Sampling points  Cam {cam_i}  step={step}')
+            ax.axis('off')
+
+        fig.tight_layout()
+        writer.add_figure('bev/sampling_points_cam', fig, global_step=step)
+        plt.close(fig)
+
+    writer.flush()
 
 
 def visualize_train_smca(heatmap, img):

@@ -1,17 +1,7 @@
-"""Where does a forward pass actually spend its time?
+"""Time each stage of a forward pass (backbones, decoder, tracker, ...). The timers
+synchronise the GPU, so compare the stages rather than the total.
 
-Wraps the coarse stages of ViP3D.forward_test with CUDA-synchronised timers and
-reports a per-stage breakdown. Monkeypatches rather than editing the model, so
-nothing here changes what the model computes.
-
-    PYTHONPATH=. python tools/profile_stages.py \
-        --config work_dirs/.../vip3d_resnet50_6cam.py \
-        --checkpoint work_dirs/.../epoch_16.pth
-
-Every timer calls torch.cuda.synchronize() on both sides, so the numbers are
-real wall time per stage and they sum to roughly the total. That also means the
-total here is slightly higher than an unprofiled run -- the syncs serialise work
-the GPU would otherwise overlap. Read the proportions, not the absolutes.
+    PYTHONPATH=. python tools/profile_stages.py --config ... --checkpoint ...
 """
 import argparse
 import os
